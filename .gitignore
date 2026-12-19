@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Datasets, audio, and model checkpoints (never commit large binaries)
+/data/
+/datasets/
+/checkpoints/
+/outputs/
+/results/
+*.wav
+*.mp3
+*.flac
+*.pt
+*.pth
+*.bin
+*.safetensors
+
+# Logs & OS
+runs/
+wandb/
+.DS_Store
+.env
