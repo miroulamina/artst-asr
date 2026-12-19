@@ -4,102 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ArTST Arabic ASR Demo</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
-    .card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 1.5rem; margin-bottom: 1rem; background: #fff; }
-    .row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; margin-top: 0.75rem; }
-    button { padding: 0.6rem 1.1rem; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; background: #2563eb; color: #fff; }
-    button.secondary { background: #374151; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .arabic { direction: rtl; text-align: right; font-size: 1.4rem; line-height: 2; padding: 1rem; background: #f9fafb; border-radius: 8px; }
-    .meta { color: #6b7280; font-size: 0.9rem; margin-top: 0.5rem; }
-    ul.beams { list-style: none; padding: 0; }
-    ul.beams li { direction: rtl; text-align: right; padding: 0.5rem; border-bottom: 1px solid #f3f4f6; }
-  </style>
 </head>
 <body>
   <h1>ArTST Arabic Speech Recognition</h1>
-  <div class="card">
-    <label for="audioFile"><strong>Upload Audio (.wav / .mp3 / .flac)</strong></label>
-    <div class="row">
-      <input type="file" id="audioFile" accept="audio/*" />
-      <select id="mode">
-        <option value="beam" selected>Beam Search (beam=5)</option>
-        <option value="greedy">Greedy Decoding</option>
-      </select>
-      <button id="transcribeBtn">Transcribe File</button>
-    </div>
-    <div class="row">
-      <button id="recordBtn" class="secondary">Start Mic Recording</button>
-      <span id="status" class="meta">Idle</span>
-    </div>
-  </div>
-
-  <div class="card">
-    <strong>Transcription</strong>
-    <div id="result" class="arabic">—</div>
-    <div id="meta" class="meta"></div>
-    <p><strong>Alternative Hypotheses</strong></p>
-    <ul id="beams" class="beams"></ul>
-  </div>
-
-  <script>
-    const statusEl = document.getElementById("status");
-    const resultEl = document.getElementById("result");
-    const metaEl = document.getElementById("meta");
-    const beamsEl = document.getElementById("beams");
-    const modeEl = document.getElementById("mode");
-    const fileEl = document.getElementById("audioFile");
-
-    async function sendAudio(blob, filename) {
-      statusEl.textContent = "Transcribing...";
-      const form = new FormData();
-      form.append("file", blob, filename);
-      form.append("mode", modeEl.value);
-      form.append("num_beams", modeEl.value === "beam" ? "5" : "1");
-      try {
-        const res = await fetch("/transcribe", { method: "POST", body: form });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Request failed");
-        resultEl.textContent = data.transcription || "(empty)";
-        const conf = data.confidence != null ? `Confidence: ${(data.confidence * 100).toFixed(1)}%` : "Confidence: N/A";
-        metaEl.textContent = `Mode: ${data.decoding_mode} | ${conf} | Latency: ${data.latency_sec}s`;
-        beamsEl.innerHTML = (data.hypotheses || [])
-          .map((h, i) => `<li>#${i + 1}: ${h.text} ${h.confidence != null ? `(${(h.confidence * 100).toFixed(1)}%)` : ""}</li>`)
-          .join("");
-        statusEl.textContent = "Done";
-      } catch (err) {
-        statusEl.textContent = `Error: ${err.message}`;
-      }
-    }
-
-    document.getElementById("transcribeBtn").onclick = () => {
-      if (!fileEl.files.length) return alert("Select an audio file first.");
-      sendAudio(fileEl.files[0], fileEl.files[0].name);
-    };
-
-    let mediaRecorder = null;
-    let chunks = [];
-    const recordBtn = document.getElementById("recordBtn");
-    recordBtn.onclick = async () => {
-      if (mediaRecorder && mediaRecorder.state === "recording") {
-        mediaRecorder.stop();
-        recordBtn.textContent = "Start Mic Recording";
-        return;
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      chunks = [];
-      mediaRecorder = new MediaRecorder(stream);
-      mediaRecorder.ondataavailable = (e) => chunks.push(e.data);
-      mediaRecorder.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunks, { type: "audio/webm" });
-        sendAudio(blob, "recording.webm");
-      };
-      mediaRecorder.start();
-      recordBtn.textContent = "Stop & Transcribe";
-      statusEl.textContent = "Recording...";
-    };
-  </script>
+  <!--
+    TODO (Member 3): Build the Demo Web UI (Requirement C.6)
+    1. Audio file upload input (.wav / .mp3 / .flac)
+    2. Live browser microphone recording (MediaRecorder API) + <audio controls> playback
+    3. Decoding selector: Beam Search (beam=5) vs. Greedy Decoding
+    4. POST audio to /transcribe and render:
+       - Arabic RTL transcription
+       - Confidence score & latency
+       - Top-3 alternative hypotheses
+  -->
+  <p>TODO (Member 3): Implement the Arabic ASR demo frontend here.</p>
 </body>
 </html>

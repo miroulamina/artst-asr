@@ -1,68 +1,47 @@
 """
 Member 1: Audio loading, 16 kHz resampling, normalization, and augmentation.
+
+TODO (Member 1):
+1. `load_audio_16k`: Load any audio file (.wav, .mp3, .flac, .webm) as a 1D float32
+   mono waveform at 16,000 Hz (tip: use `soundfile` + `ffmpeg` fallback for .webm/.mp3).
+2. `normalize_waveform`: Zero-mean, unit-variance normalization (or DC removal + scaling).
+3. `augment_waveform`: Training-only ASR augmentations (random gain, Gaussian noise,
+   optional speed perturbation / time masking).
+4. `compute_log_mel`: Optional 80-dim log-mel spectrogram (n_fft=1024, hop=256, 80-7600 Hz).
 """
 
 from pathlib import Path
-from typing import Tuple, Union
+from typing import Union
 
 import torch
 
 from config import CONFIG
 
 
-def load_audio_16k(path: Union[str, Path], target_sr: int = CONFIG.data.sample_rate) -> torch.Tensor:
-    """
-    Load any audio file (.wav, .mp3, .flac, .webm) as mono float32 waveform at 16 kHz.
-
-    Returns:
-        1D FloatTensor [T_wav]
-    """
-    import librosa
-
-    wav, _ = librosa.load(str(path), sr=target_sr, mono=True)
-    return torch.tensor(wav, dtype=torch.float32)
+def load_audio_16k(
+    path: Union[str, Path],
+    target_sr: int = CONFIG.data.sample_rate,
+) -> torch.Tensor:
+    """Load an audio file as a 1D mono FloatTensor [T_wav] at 16 kHz."""
+    raise NotImplementedError("TODO (Member 1): Implement load_audio_16k")
 
 
 def normalize_waveform(wav: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
-    """Zero-mean unit-variance waveform normalization (matches SpeechT5FeatureExtractor)."""
-    mean = wav.mean()
-    std = wav.std().clamp(min=eps)
-    return (wav - mean) / std
+    """Normalize a 1D waveform tensor."""
+    raise NotImplementedError("TODO (Member 1): Implement normalize_waveform")
 
 
 def augment_waveform(
     wav: torch.Tensor,
     sample_rate: int = CONFIG.data.sample_rate,
-    noise_prob: float = 0.3,
-    gain_prob: float = 0.3,
 ) -> torch.Tensor:
-    """
-    Member 1 TODO: Add lightweight ASR data augmentation (random gain, additive Gaussian
-    noise, optional speed perturbation / time masking).
-    """
-    out = wav.clone()
-    if torch.rand(1).item() < gain_prob:
-        gain = 0.8 + 0.4 * torch.rand(1).item()
-        out = out * gain
-    if torch.rand(1).item() < noise_prob:
-        noise_level = 0.002 + 0.008 * torch.rand(1).item()
-        out = out + noise_level * torch.randn_like(out)
-    return out
+    """Apply training-time audio augmentations to a 1D waveform tensor."""
+    raise NotImplementedError("TODO (Member 1): Implement augment_waveform")
 
 
-def compute_log_mel(wav: torch.Tensor, sample_rate: int = CONFIG.data.sample_rate) -> torch.Tensor:
-    """Optional 80-dim log-mel spectrogram for feature inspection / UI visualization."""
-    import librosa
-    import numpy as np
-
-    mel = librosa.feature.melspectrogram(
-        y=wav.cpu().numpy(),
-        sr=sample_rate,
-        n_fft=1024,
-        hop_length=256,
-        win_length=1024,
-        n_mels=CONFIG.data.mel_dim,
-        fmin=80,
-        fmax=7600,
-    )
-    return torch.tensor(np.log(np.clip(mel, a_min=1e-5, a_max=None)).T, dtype=torch.float32)
+def compute_log_mel(
+    wav: torch.Tensor,
+    sample_rate: int = CONFIG.data.sample_rate,
+) -> torch.Tensor:
+    """Compute an 80-dim log-mel spectrogram [T_mel, 80]."""
+    raise NotImplementedError("TODO (Member 1): Implement compute_log_mel")
