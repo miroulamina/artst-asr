@@ -4,19 +4,107 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ArTST Arabic ASR Demo</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 760px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    h1 { margin-bottom: 0.25rem; }
+    .subtitle { color: #475569; margin-top: 0; margin-bottom: 1.5rem; }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 1rem;
+    }
+    .row {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-top: 0.75rem;
+    }
+    button {
+      padding: 0.55rem 1rem;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #2563eb;
+      color: #ffffff;
+    }
+    button.secondary { background: #334155; }
+    button.recording { background: #dc2626; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    select { padding: 0.5rem; border-radius: 8px; border: 1px solid #cbd5e1; }
+    .warning {
+      display: none;
+      background: #fefce8;
+      border-left: 4px solid #ca8a04;
+      padding: 0.65rem 0.9rem;
+      margin: 0.75rem 0;
+      font-size: 0.9rem;
+    }
+    .arabic {
+      direction: rtl;
+      text-align: right;
+      font-size: 1.45rem;
+      line-height: 2;
+      padding: 1rem;
+      margin-top: 0.5rem;
+      background: #f1f5f9;
+      border-radius: 8px;
+    }
+    .meta { color: #64748b; font-size: 0.9rem; margin-top: 0.5rem; }
+    ul.beams { list-style: none; padding: 0; margin: 0.5rem 0 0 0; }
+    ul.beams li {
+      direction: rtl;
+      text-align: right;
+      padding: 0.45rem 0.25rem;
+      border-bottom: 1px solid #f1f5f9;
+      font-size: 1.05rem;
+    }
+    audio { width: 100%; margin-top: 0.75rem; display: none; }
+  </style>
 </head>
 <body>
   <h1>ArTST Arabic Speech Recognition</h1>
-  <!--
-    TODO (Member 3): Build the Demo Web UI (Requirement C.6)
-    1. Audio file upload input (.wav / .mp3 / .flac)
-    2. Live browser microphone recording (MediaRecorder API) + <audio controls> playback
-    3. Decoding selector: Beam Search (beam=5) vs. Greedy Decoding
-    4. POST audio to /transcribe and render:
-       - Arabic RTL transcription
-       - Confidence score & latency
-       - Top-3 alternative hypotheses
-  -->
-  <p>TODO (Member 3): Implement the Arabic ASR demo frontend here.</p>
+  <p class="subtitle">Upload an Arabic audio file or record live with your microphone.</p>
+
+  <div class="card">
+    <strong>1. Audio Input</strong>
+    <div class="row">
+      <input type="file" id="audioFile" accept="audio/*" />
+      <select id="mode">
+        <option value="beam" selected>Beam Search (beam=5)</option>
+        <option value="greedy">Greedy Decoding</option>
+      </select>
+      <button id="transcribeBtn">Transcribe File</button>
+    </div>
+
+    <div class="row">
+      <button id="recordBtn" class="secondary">Start Mic Recording</button>
+      <span id="status" class="meta">Idle</span>
+    </div>
+
+    <audio id="player" controls></audio>
+  </div>
+
+  <div class="card">
+    <strong>2. Arabic Transcription</strong>
+    <div id="warning" class="warning"></div>
+    <div id="result" class="arabic">—</div>
+    <div id="meta" class="meta"></div>
+
+    <p style="margin-top: 1rem; margin-bottom: 0.25rem;"><strong>Alternative Hypotheses</strong></p>
+    <ul id="beams" class="beams"></ul>
+  </div>
+
+  <script src="/static/app.js"></script>
 </body>
 </html>
