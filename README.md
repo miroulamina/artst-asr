@@ -45,6 +45,35 @@ pip install -r requirements.txt
 python3 tests/test_contracts.py
 ```
 
+## Member 1 — ClArTTS preparation
+
+From the repository root, prepare the official ClArTTS audio and the three
+manifests with:
+
+```bash
+python -m src.data.prepare_clartts --output-dir data
+```
+
+This downloads the corpus, saves mono 16 kHz clips under `data/clartts/audio/`,
+preserves the official test split, and assigns 10% of the valid official
+training clips to validation. It writes `data/train.csv`, `data/val.csv`, and
+`data/test.csv`, plus `data/clartts/stats.json` and a duration histogram. The
+script skips unreadable, empty-transcript, under-0.5-second, and over-40-second
+examples and reports the resulting hours and skipped counts. Its default
+dialect label is `CA` (Classical Arabic).
+
+After preparation, validate a real four-example batch against the shared
+Member 1 contract with:
+
+```bash
+python -m src.data.verify_manifest --manifest data/train.csv --batch-size 4
+```
+
+The [Hugging Face ClArTTS corpus](https://huggingface.co/datasets/MBZUAI/ClArTTS)
+is described as roughly 12 hours of single-speaker Classical Arabic speech.
+The exact usable hours are calculated from the clips that survive
+preprocessing, so use the generated stats for the report.
+
 ## Handoff Contract (Member 2 → Member 3)
 
 Member 2 MUST save the best fine-tuned checkpoint in Hugging Face format:
