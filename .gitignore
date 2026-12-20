@@ -7,7 +7,8 @@ venv/
 *.egg-info/
 
 # Datasets, audio, and model checkpoints (never commit large binaries)
-/data/
+/data/*
+!/data/*.csv
 /datasets/
 /checkpoints/
 /outputs/
