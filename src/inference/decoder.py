@@ -40,7 +40,7 @@ def _load_audio_fallback(path: Union[str, Path], target_sr: int = CONFIG.data.sa
     """
     try:
         return load_audio_16k(path, target_sr=target_sr)
-    except NotImplementedError:
+    except (NotImplementedError, RuntimeError):
         pass
 
     audio_path = Path(path)
