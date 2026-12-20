@@ -9,6 +9,7 @@ Run via:
     pytest tests/test_member2_model.py -v
 """
 
+import copy
 import sys
 from pathlib import Path
 
@@ -29,8 +30,17 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.contracts import make_dummy_batch, validate_batch, validate_model_output
+from src.model import train
 from src.model.artst_asr import ArTSTASRModel
-from src.model.train import evaluate_epoch, save_training_curves, train_one_epoch
+from src.model.train import (
+    autocast_context,
+    evaluate_epoch,
+    make_grad_scaler,
+    parse_args,
+    save_training_curves,
+    set_seed,
+    train_one_epoch,
+)
 
 
 @pytest.fixture(scope="module")
@@ -155,7 +165,7 @@ def test_train_and_eval_epoch_reduce_loss(tiny_checkpoint_dir: Path, tmp_path: P
     fake_loader = [fixed_batch, fixed_batch]
 
     optimizer = AdamW(artst.parameters(), lr=5e-3)
-    scaler = torch.amp.GradScaler("cuda", enabled=False)
+    scaler = make_grad_scaler(use_fp16=False)
 
     losses = []
     for _ in range(4):
@@ -191,3 +201,139 @@ def test_train_and_eval_epoch_reduce_loss(tiny_checkpoint_dir: Path, tmp_path: P
     )
     assert (results_dir / "training_curves.png").exists()
     assert (results_dir / "train_history.json").exists()
+
+
+def test_cli_save_dir_protects_best_checkpoint() -> None:
+    """Dummy smoke tests must default to checkpoints/smoke, not checkpoints/best."""
+    smoke_args = parse_args(["--dummy_smoke_test"])
+    assert smoke_args.save_dir == Path("checkpoints/smoke")
+
+    train_args = parse_args(["--train_csv", "data/train.csv"])
+    assert train_args.save_dir == Path("checkpoints/best")
+
+    # Running with neither --train_csv nor --dummy_smoke_test must fail cleanly
+    with pytest.raises(SystemExit):
+        parse_args([])
+
+
+def test_partial_accumulation_group_scaled_correctly(tiny_checkpoint_dir: Path) -> None:
+    """A 1-batch partial window with grad_accum_steps=2 must match grad_accum_steps=1."""
+    device = torch.device("cpu")
+    base_model = ArTSTASRModel(tiny_checkpoint_dir).to(device)
+    model_a = copy.deepcopy(base_model)
+    model_b = copy.deepcopy(base_model)
+
+    torch.manual_seed(0)
+    batch = make_dummy_batch(batch_size=2, t_wav=8000, tgt_len=10, vocab_size=base_model.model.config.vocab_size)
+
+    for model, accum in ((model_a, 1), (model_b, 2)):
+        set_seed(123)
+        opt = AdamW(model.parameters(), lr=1e-3)
+        train_one_epoch(
+            artst=model,
+            dataloader=[batch],
+            optimizer=opt,
+            scheduler=None,
+            scaler=make_grad_scaler(use_fp16=False),
+            device=device,
+            grad_accum_steps=accum,
+            max_grad_norm=1.0,
+            use_fp16=False,
+        )
+
+    for p_a, p_b in zip(model_a.parameters(), model_b.parameters()):
+        assert torch.allclose(p_a, p_b, atol=1e-6)
+
+
+def test_scheduler_skips_when_fp16_scaler_drops(tiny_checkpoint_dir: Path) -> None:
+    """LR scheduler must not advance if GradScaler skips an FP16 step (scale drops)."""
+    device = torch.device("cpu")
+    artst = ArTSTASRModel(tiny_checkpoint_dir).to(device)
+    batch = make_dummy_batch(batch_size=2, t_wav=8000, tgt_len=10, vocab_size=artst.model.config.vocab_size)
+
+    class _FakeScaler:
+        def __init__(self, drop_scale: bool):
+            self._scale = 1024.0
+            self._drop_scale = drop_scale
+
+        def is_enabled(self) -> bool:
+            return True
+
+        def get_scale(self) -> float:
+            return self._scale
+
+        def scale(self, loss: torch.Tensor) -> torch.Tensor:
+            return loss
+
+        def unscale_(self, optimizer: torch.optim.Optimizer) -> None:
+            pass
+
+        def step(self, optimizer: torch.optim.Optimizer) -> None:
+            if not self._drop_scale:
+                optimizer.step()
+
+        def update(self) -> None:
+            if self._drop_scale:
+                self._scale /= 2.0
+
+    class _CountingScheduler:
+        def __init__(self):
+            self.steps = 0
+
+        def step(self) -> None:
+            self.steps += 1
+
+    opt = AdamW(artst.parameters(), lr=1e-3)
+
+    skipped_sched = _CountingScheduler()
+    train_one_epoch(
+        artst=artst,
+        dataloader=[batch],
+        optimizer=opt,
+        scheduler=skipped_sched,
+        scaler=_FakeScaler(drop_scale=True),
+        device=device,
+        grad_accum_steps=1,
+        use_fp16=False,
+    )
+    assert skipped_sched.steps == 0
+
+    normal_sched = _CountingScheduler()
+    train_one_epoch(
+        artst=artst,
+        dataloader=[batch],
+        optimizer=opt,
+        scheduler=normal_sched,
+        scaler=_FakeScaler(drop_scale=False),
+        device=device,
+        grad_accum_steps=1,
+        use_fp16=False,
+    )
+    assert normal_sched.steps == 1
+
+
+def test_empty_validation_dataset_stops_before_model_load(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["train", "--train_csv", "train.csv", "--val_csv", "empty.csv"])
+
+    def dataset(path, is_train, apply_augmentation):
+        return [1] if is_train else []
+
+    monkeypatch.setattr(train, "ArabicASRDataset", dataset)
+    monkeypatch.setattr(train, "ArTSTASRModel", lambda _: pytest.fail("Model loaded before validation"))
+    with pytest.raises(ValueError, match=r"Validation dataset is empty.*empty[.]csv"):
+        train.main()
+
+
+def test_empty_validation_loader_raises(tiny_checkpoint_dir: Path) -> None:
+    artst = ArTSTASRModel(tiny_checkpoint_dir)
+    with pytest.raises(ValueError, match="Validation loader contains no batches"):
+        evaluate_epoch(artst, [], torch.device("cpu"), use_fp16=False)
+
+
+def test_amp_compatibility_helpers() -> None:
+    """make_grad_scaler and autocast_context must work cleanly when disabled."""
+    scaler = make_grad_scaler(use_fp16=False)
+    assert not scaler.is_enabled()
+    with autocast_context(use_fp16=False):
+        x = torch.ones(2, 2)
+        assert x.dtype == torch.float32

@@ -18,7 +18,7 @@ import json
 import math
 import random
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import jiwer
 import matplotlib
@@ -45,13 +45,32 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 
-def parse_args() -> argparse.Namespace:
+def make_grad_scaler(use_fp16: bool) -> Any:
+    """Create a CUDA GradScaler compatible with PyTorch 2.1+."""
+    if hasattr(torch.amp, "GradScaler"):
+        return torch.amp.GradScaler("cuda", enabled=use_fp16)
+    return torch.cuda.amp.GradScaler(enabled=use_fp16)
+
+
+def autocast_context(use_fp16: bool) -> Any:
+    """Return a CUDA autocast context manager compatible with PyTorch 2.1+."""
+    if hasattr(torch.amp, "autocast"):
+        return torch.amp.autocast("cuda", enabled=use_fp16)
+    return torch.cuda.amp.autocast(enabled=use_fp16)
+
+
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     """Parse command-line arguments with defaults taken from shared `CONFIG`."""
     parser = argparse.ArgumentParser(description="Fine-tune ArTST ASR (Member 2)")
     parser.add_argument("--train_csv", type=Path, default=None, help="Path to training manifest CSV")
     parser.add_argument("--val_csv", type=Path, default=None, help="Path to validation manifest CSV")
     parser.add_argument("--model_id", type=str, default=CONFIG.model.model_id, help="HF model ID or local path")
-    parser.add_argument("--save_dir", type=Path, default=CONFIG.train.save_dir, help="Best checkpoint output dir")
+    parser.add_argument(
+        "--save_dir",
+        type=Path,
+        default=None,
+        help="Checkpoint output dir (defaults to checkpoints/best for training, checkpoints/smoke for smoke tests)",
+    )
     parser.add_argument("--results_dir", type=Path, default=CONFIG.results_dir, help="Dir for logs & curves")
     parser.add_argument("--epochs", type=int, default=CONFIG.train.num_epochs, help="Number of training epochs")
     parser.add_argument("--batch_size", type=int, default=CONFIG.train.batch_size, help="Micro-batch size per step")
@@ -76,7 +95,17 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Run a 4-sample overfit smoke test on synthetic batches (Decision #11)",
     )
-    return parser.parse_args()
+    args = parser.parse_args(argv)
+
+    # Prevent accidental runs with no arguments from overwriting a real checkpoint.
+    if not args.dummy_smoke_test and args.train_csv is None:
+        parser.error("Provide --train_csv for training, or pass --dummy_smoke_test for synthetic testing.")
+
+    # Separate default output directories so smoke tests never overwrite `checkpoints/best`.
+    if args.save_dir is None:
+        args.save_dir = Path("checkpoints/smoke") if args.dummy_smoke_test else CONFIG.train.save_dir
+
+    return args
 
 
 def set_seed(seed: int) -> None:
@@ -114,7 +143,7 @@ def train_one_epoch(
     dataloader: DataLoader,
     optimizer: torch.optim.Optimizer,
     scheduler: Optional[torch.optim.lr_scheduler.LRScheduler],
-    scaler: torch.amp.GradScaler,
+    scaler: Any,
     device: torch.device,
     grad_accum_steps: int = CONFIG.train.grad_accum_steps,
     max_grad_norm: float = CONFIG.train.max_grad_norm,
@@ -130,13 +159,18 @@ def train_one_epoch(
         return 0.0
 
     for step, batch in enumerate(tqdm(dataloader, desc="Train", leave=False), start=1):
+        # Compute the actual number of batches in the current accumulation window
+        # so an incomplete final group at the end of an epoch is scaled accurately.
+        window_start = ((step - 1) // grad_accum_steps) * grad_accum_steps
+        window_size = min(grad_accum_steps, num_batches - window_start)
+
         batch = move_batch_to_device(batch, device)
 
         # Forward pass (uses 16-bit floats on CUDA when use_fp16=True)
-        with torch.amp.autocast("cuda", enabled=use_fp16):
+        with autocast_context(use_fp16):
             output = artst(batch)
             loss = output["loss"]
-            scaled_loss = loss / grad_accum_steps
+            scaled_loss = loss / window_size
 
         # Accumulate gradients
         scaler.scale(scaled_loss).backward()
@@ -147,10 +181,16 @@ def train_one_epoch(
         if should_step:
             scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(artst.parameters(), max_grad_norm)
+
+            scale_before = scaler.get_scale() if scaler.is_enabled() else 1.0
             scaler.step(optimizer)
             scaler.update()
             optimizer.zero_grad()
-            if scheduler is not None:
+
+            # Under FP16, if inf/nan gradients occurred, GradScaler skips the optimizer
+            # update and lowers the scale factor — only advance LR when we actually stepped.
+            optimizer_stepped = (not scaler.is_enabled()) or (scaler.get_scale() >= scale_before)
+            if scheduler is not None and optimizer_stepped:
                 scheduler.step()
 
     return total_loss / num_batches
@@ -170,7 +210,7 @@ def evaluate_epoch(
     total_loss = 0.0
     num_batches = len(dataloader)
     if num_batches == 0:
-        return 0.0, None
+        raise ValueError("Validation loader contains no batches.")
 
     references: List[str] = []
     hypotheses: List[str] = []
@@ -178,7 +218,7 @@ def evaluate_epoch(
     for batch in tqdm(dataloader, desc="Val", leave=False):
         batch = move_batch_to_device(batch, device)
 
-        with torch.amp.autocast("cuda", enabled=use_fp16):
+        with autocast_context(use_fp16):
             output = artst(batch)
             total_loss += float(output["loss"].item())
 
@@ -221,9 +261,12 @@ def save_training_curves(history: Dict[str, List[Optional[float]]], results_dir:
 
     # Panel 1: Train & Validation Loss
     axes[0].plot(epochs, history["train_loss"], marker="o", label="Train Loss")
-    val_losses = [v for v in history["val_loss"] if v is not None]
-    if val_losses:
-        val_epochs = [e for e, v in zip(epochs, history["val_loss"]) if v is not None]
+    val_points = [
+        (e, v) for e, v in zip(epochs, history["val_loss"])
+        if v is not None and math.isfinite(v)
+    ]
+    if val_points:
+        val_epochs, val_losses = zip(*val_points)
         axes[0].plot(val_epochs, val_losses, marker="s", label="Val Loss")
     axes[0].set_title("Loss per Epoch")
     axes[0].set_xlabel("Epoch")
@@ -272,13 +315,13 @@ def run_dummy_smoke_test(args: argparse.Namespace, device: torch.device) -> None
         betas=CONFIG.train.adam_betas,
         weight_decay=CONFIG.train.weight_decay,
     )
-    scaler = torch.amp.GradScaler("cuda", enabled=use_fp16)
+    scaler = make_grad_scaler(use_fp16)
 
     losses: List[float] = []
     artst.train()
     for step in range(1, args.epochs + 1):
         optimizer.zero_grad()
-        with torch.amp.autocast("cuda", enabled=use_fp16):
+        with autocast_context(use_fp16):
             output = artst(batch)
             loss = output["loss"]
 
@@ -311,15 +354,21 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_fp16 = (not args.no_fp16) and CONFIG.train.fp16 and device.type == "cuda"
 
-    if args.dummy_smoke_test or args.train_csv is None:
+    if args.dummy_smoke_test:
         run_dummy_smoke_test(args, device)
         return
+
+    # Check the manifests before downloading weights or allocating model memory.
+    train_dataset = ArabicASRDataset(args.train_csv, is_train=True, apply_augmentation=True)
+    val_dataset = None
+    if args.val_csv is not None:
+        val_dataset = ArabicASRDataset(args.val_csv, is_train=False, apply_augmentation=False)
+        if len(val_dataset) == 0:
+            raise ValueError(f"Validation dataset is empty. Check the validation CSV at {args.val_csv}")
 
     print(f"Loading model '{args.model_id}' on {device} (fp16={use_fp16})...")
     artst = ArTSTASRModel(args.model_id).to(device)
 
-    # Build Member 1's datasets and shared collator
-    train_dataset = ArabicASRDataset(args.train_csv, is_train=True, apply_augmentation=True)
     collator = ASRDataCollator(tokenizer=artst.tokenizer, validate=False)
     train_loader = DataLoader(
         train_dataset,
@@ -330,8 +379,7 @@ def main() -> None:
     )
 
     val_loader: Optional[DataLoader] = None
-    if args.val_csv is not None:
-        val_dataset = ArabicASRDataset(args.val_csv, is_train=False, apply_augmentation=False)
+    if val_dataset is not None:
         val_loader = DataLoader(
             val_dataset,
             batch_size=args.batch_size,
@@ -355,7 +403,7 @@ def main() -> None:
         num_warmup_steps=warmup_steps,
         num_training_steps=total_steps,
     )
-    scaler = torch.amp.GradScaler("cuda", enabled=use_fp16)
+    scaler = make_grad_scaler(use_fp16)
 
     history: Dict[str, List[Optional[float]]] = {
         "train_loss": [],
@@ -409,9 +457,15 @@ def main() -> None:
             msg += f" | val_wer={val_wer * 100:.2f}%"
         print(msg)
 
-        # Save best checkpoint (prefer validation WER, else validation loss, else train loss)
-        current_metric = val_wer if val_wer is not None else (val_loss if val_loss is not None else train_loss)
-        if current_metric < best_metric:
+        # Save best checkpoint (prefer validation WER, else finite validation loss, else train loss)
+        if val_wer is not None and math.isfinite(val_wer):
+            current_metric = val_wer
+        elif val_loss is not None:
+            current_metric = val_loss
+        else:
+            current_metric = train_loss
+
+        if math.isfinite(current_metric) and current_metric < best_metric:
             best_metric = current_metric
             artst.save_pretrained(args.save_dir)
             print(f"  -> New best checkpoint saved to {args.save_dir} (metric={best_metric:.4f})")
