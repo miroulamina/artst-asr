@@ -119,16 +119,34 @@ python -m src.model.train --train_csv data/train.csv --val_csv data/val.csv --ba
 
 # Step 3 (Member 3): Evaluate on ClArTTS test split (205 clips, Greedy or Beam-5)
 python -m src.evaluation.evaluate --test_csv data/test.csv --model_path checkpoints/best --mode beam --output_dir results/eval_finetuned
-
-# Step 4 (Member 3): Launch FastAPI backend + Arabic RTL Web UI (http://localhost:8000)
-MODEL_PATH=checkpoints/best uvicorn deploy.api:app --host 0.0.0.0 --port 8000
-# (Or omit checkpoints/best to fall back to the public MBZUAI/artst_asr checkpoint)
 ```
 
-### 4. Run via Docker
+### 4. Running the Arabic RTL Web App (FastAPI)
+*(Optional prerequisite for browser microphone `.webm` & `.mp3` decoding: `sudo apt install -y ffmpeg`.)*
+
+```bash
+# Option 1: Run with your fine-tuned checkpoint
+MODEL_PATH=checkpoints/best uvicorn deploy.api:app --host 0.0.0.0 --port 8000
+
+# Option 2: Run directly with the public pretrained checkpoint (no local checkpoint needed)
+MODEL_PATH=MBZUAI/artst_asr uvicorn deploy.api:app --host 0.0.0.0 --port 8000
+```
+
+Once running, open:
+- **Arabic RTL Web UI**: http://localhost:8000 (upload `.wav`/`.mp3`/`.flac` or record live via microphone, toggle **Greedy** vs **Beam-5**, view confidence & top-3 hypotheses)
+- **Interactive Swagger API Docs**: http://localhost:8000/docs
+- **Health Check**: `GET http://localhost:8000/health`
+- **Transcription Endpoint**: `POST http://localhost:8000/transcribe` (multipart form: `file`, `mode=beam|greedy`, `num_beams=5`)
+
+### 5. Run Web App via Docker
 ```bash
 docker build -t artst-asr .
+
+# With public checkpoint:
 docker run -p 8000:8000 -e MODEL_PATH=MBZUAI/artst_asr artst-asr
+
+# Or mount your local fine-tuned checkpoints/best folder:
+docker run -p 8000:8000 -v "$(pwd)/checkpoints/best:/app/checkpoints/best" -e MODEL_PATH=/app/checkpoints/best artst-asr
 ```
 
 ---
