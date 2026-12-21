@@ -85,27 +85,50 @@ Member 3 loads `checkpoints/best` (or falls back to `MBZUAI/artst_asr`) in `src/
 
 ---
 
-## Training, Evaluation & Deployment Commands
+## How to Run
 
-### Member 2 — Fine-Tuning (Local or Colab T4)
+### 1. Environment Setup (Local)
 ```bash
-# Local / Colab CLI training (saves checkpoints/best and results/training_curves.png)
-python -m src.model.train --train_csv data/train.csv --val_csv data/val.csv
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 
-# Or run end-to-end on Colab T4 using the provided notebook:
-# notebooks/train_artst_colab.ipynb
+# Verify all 3 members' unit & contract tests (14 tests)
+python3 tests/test_contracts.py
+pytest tests/ -v
 ```
 
-### Member 3 — Evaluation & Arabic RTL Web App
+### 2. Option A — Full Training & Evaluation on Google Colab (T4 GPU, Recommended)
+Use the exact self-contained notebook we trained with: **[`notebooks/ArTST_T4.ipynb`](notebooks/ArTST_T4.ipynb)** (includes saved outputs from our 10-epoch run).
+1. Open [Google Colab](https://colab.research.google.com) → **File → Upload notebook** → select `notebooks/ArTST_T4.ipynb`.
+2. Switch to **Runtime → Change runtime type → T4 GPU**.
+3. Click **Runtime → Run all** (approve the Google Drive mount prompt in Cell 1).
+4. All outputs (`checkpoints/best/`, `checkpoints_best.zip`, `results/training_curves.png`, and baseline vs. fine-tuned `results/eval_*/metrics.json`) are saved automatically to `MyDrive/artst-asr-outputs/`.
+
+### 3. Option B — Run End-to-End Locally (CLI)
 ```bash
-# Evaluate baseline or fine-tuned checkpoint on ClArTTS test split (205 clips)
-python -m src.evaluation.evaluate --test_csv data/test.csv --model_path checkpoints/best --mode beam
+# Step 1 (Member 1): Download & prepare ClArTTS 16 kHz audio + manifests
+python -m src.data.prepare_clartts --output-dir data
+python -m src.data.verify_manifest --manifest data/train.csv --batch-size 4
 
-# Run FastAPI backend + Arabic RTL UI locally
-uvicorn deploy.api:app --host 0.0.0.0 --port 8000
+# Step 2 (Member 2): Fine-tune ArTST -> saves checkpoints/best/ & results/training_curves.png
+# Default (16 GB T4 GPU):
+python -m src.model.train --train_csv data/train.csv --val_csv data/val.csv
+# Smaller GPU (e.g., 4 GB VRAM — same effective batch size of 16):
+python -m src.model.train --train_csv data/train.csv --val_csv data/val.csv --batch_size 1 --grad_accum_steps 16
 
-# Run full test suite (all 3 members)
-pytest tests/ -v
+# Step 3 (Member 3): Evaluate on ClArTTS test split (205 clips, Greedy or Beam-5)
+python -m src.evaluation.evaluate --test_csv data/test.csv --model_path checkpoints/best --mode beam --output_dir results/eval_finetuned
+
+# Step 4 (Member 3): Launch FastAPI backend + Arabic RTL Web UI (http://localhost:8000)
+MODEL_PATH=checkpoints/best uvicorn deploy.api:app --host 0.0.0.0 --port 8000
+# (Or omit checkpoints/best to fall back to the public MBZUAI/artst_asr checkpoint)
+```
+
+### 4. Run via Docker
+```bash
+docker build -t artst-asr .
+docker run -p 8000:8000 -e MODEL_PATH=MBZUAI/artst_asr artst-asr
 ```
 
 ---
