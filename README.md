@@ -76,9 +76,49 @@ preprocessing, so use the generated stats for the report.
 
 ## Handoff Contract (Member 2 → Member 3)
 
-Member 2 MUST save the best fine-tuned checkpoint in Hugging Face format:
+Member 2 saves the best fine-tuned checkpoint in Hugging Face format:
 ```python
 model.save_pretrained("checkpoints/best")
 processor.save_pretrained("checkpoints/best")
 ```
 Member 3 loads `checkpoints/best` (or falls back to `MBZUAI/artst_asr`) in `src/inference/decoder.py`, `src/evaluation/evaluate.py`, and `deploy/api.py`.
+
+---
+
+## Training, Evaluation & Deployment Commands
+
+### Member 2 — Fine-Tuning (Local or Colab T4)
+```bash
+# Local / Colab CLI training (saves checkpoints/best and results/training_curves.png)
+python -m src.model.train --train_csv data/train.csv --val_csv data/val.csv
+
+# Or run end-to-end on Colab T4 using the provided notebook:
+# notebooks/train_artst_colab.ipynb
+```
+
+### Member 3 — Evaluation & Arabic RTL Web App
+```bash
+# Evaluate baseline or fine-tuned checkpoint on ClArTTS test split (205 clips)
+python -m src.evaluation.evaluate --test_csv data/test.csv --model_path checkpoints/best --mode beam
+
+# Run FastAPI backend + Arabic RTL UI locally
+uvicorn deploy.api:app --host 0.0.0.0 --port 8000
+
+# Run full test suite (all 3 members)
+pytest tests/ -v
+```
+
+---
+
+## Final Results (ClArTTS Test Set — 205 Clips, 1,694 Words)
+
+Fine-tuned for 10 epochs on Colab T4 (`batch_size=8`, `grad_accum_steps=2`, `lr=6e-5`, `fp16=True`); best checkpoint selected automatically at **Epoch 9** (`val_wer = 3.82%`).
+
+| Model & Decoding | Raw WER ↓ | Raw CER ↓ | Ortho WER ↓ | Ortho CER ↓ | Sub / Del / Ins |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Baseline (`MBZUAI/artst_asr`) — Greedy | 15.58% | 4.52% | 15.35% | 4.34% | 222 / 26 / 16 |
+| Baseline (`MBZUAI/artst_asr`) — Beam-5 | 14.40% | 4.09% | 14.17% | 3.93% | 208 / 23 / 13 |
+| **Fine-Tuned (`checkpoints/best`) — Greedy** | **4.60%** | **1.41%** | **4.60%** | **1.35%** | 67 / 3 / 8 |
+| **Fine-Tuned (`checkpoints/best`) — Beam-5** | **4.43%** | **1.38%** | **4.43%** | **1.33%** | 64 / 3 / 8 |
+
+**Headline improvement (Beam-5):** **14.40% → 4.43% WER** (**−9.97% abs / −69.2% relative error reduction**) and **4.09% → 1.38% CER**.
