@@ -1,0 +1,40 @@
+{
+  "num_utterances": 205,
+  "raw_artst_norm": {
+    "wer": 15.58,
+    "cer": 4.52,
+    "substitutions": 222,
+    "deletions": 26,
+    "insertions": 16,
+    "hits": 1446
+  },
+  "orthographic_norm": {
+    "wer": 15.35,
+    "cer": 4.34,
+    "substitutions": 218,
+    "deletions": 26,
+    "insertions": 16,
+    "hits": 1450
+  },
+  "per_dialect": {
+    "CA": {
+      "count": 205,
+      "raw_artst_norm": {
+        "wer": 15.58,
+        "cer": 4.52,
+        "substitutions": 222,
+        "deletions": 26,
+        "insertions": 16,
+        "hits": 1446
+      },
+      "orthographic_norm": {
+        "wer": 15.35,
+        "cer": 4.34,
+        "substitutions": 218,
+        "deletions": 26,
+        "insertions": 16,
+        "hits": 1450
+      }
+    }
+  }
+}

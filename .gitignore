@@ -12,7 +12,6 @@ venv/
 /datasets/
 /checkpoints/
 /outputs/
-/results/
 *.wav
 *.mp3
 *.flac
